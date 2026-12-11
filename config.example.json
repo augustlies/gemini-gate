@@ -4,7 +4,7 @@
   "admin_password": "change-me-to-a-strong-admin-password",
   "upstream_base_url": "https://generativelanguage.googleapis.com",
   "request_timeout_secs": 600,
-  "cooldown_429_secs": 60,
+  "cooldown_429_secs": 15,
   "cooldown_daily_secs": 3600,
   "cooldown_5xx_secs": 30,
   "keys": [

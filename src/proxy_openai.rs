@@ -440,6 +440,7 @@ pub async fn list_openai_models(
     let max_attempts = state.pool.enabled_count().max(1);
     let mut tried_ids = Vec::with_capacity(max_attempts);
 
+    let timeout = state.request_timeout();
     for _ in 0..max_attempts {
         let selected = match state.pool.pick_next_key(&tried_ids) {
             Ok(k) => k,
@@ -447,9 +448,11 @@ pub async fn list_openai_models(
         };
         tried_ids.push(selected.id.clone());
 
+        let attempt_start = std::time::Instant::now();
         let resp = match state
             .http
             .get(&target_url)
+            .timeout(timeout)
             .header("x-goog-api-key", &selected.key)
             .header("accept-encoding", "identity")
             .send()
@@ -457,9 +460,20 @@ pub async fn list_openai_models(
         {
             Ok(r) => r,
             Err(e) => {
-                state
-                    .pool
-                    .record_failure(&selected.id, None, &format!("transport error: {e}"));
+                let latency_ms = attempt_start.elapsed().as_millis() as u64;
+                let reason = format!("transport error: {e}");
+                state.pool.record_failure(&selected.id, None, &reason);
+                state.stats.record(
+                    "openai",
+                    "models.list",
+                    &selected.id,
+                    &selected.label,
+                    &selected.key,
+                    0,
+                    false,
+                    latency_ms,
+                    Some(&reason),
+                );
                 continue;
             }
         };
@@ -468,14 +482,37 @@ pub async fn list_openai_models(
         let code = status.as_u16();
         if should_retry_status(code) {
             let txt = resp.text().await.unwrap_or_default();
-            state
-                .pool
-                .record_failure(&selected.id, Some(code), &format!("HTTP {code}: {txt}"));
+            let latency_ms = attempt_start.elapsed().as_millis() as u64;
+            let reason = format!("HTTP {code}: {txt}");
+            state.pool.record_failure(&selected.id, Some(code), &reason);
+            state.stats.record(
+                "openai",
+                "models.list",
+                &selected.id,
+                &selected.label,
+                &selected.key,
+                code,
+                false,
+                latency_ms,
+                Some(&reason),
+            );
             continue;
         }
 
+        let latency_ms = attempt_start.elapsed().as_millis() as u64;
         if !status.is_success() {
             let txt = resp.text().await.unwrap_or_default();
+            state.stats.record(
+                "openai",
+                "models.list",
+                &selected.id,
+                &selected.label,
+                &selected.key,
+                code,
+                false,
+                latency_ms,
+                Some(&txt),
+            );
             return (
                 StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY),
                 Json(json!({ "error": { "message": txt } })),
@@ -484,6 +521,17 @@ pub async fn list_openai_models(
         }
 
         state.pool.record_success(&selected.id);
+        state.stats.record(
+            "openai",
+            "models.list",
+            &selected.id,
+            &selected.label,
+            &selected.key,
+            code,
+            true,
+            latency_ms,
+            None,
+        );
         let raw_bytes = match resp.bytes().await {
             Ok(b) => b,
             Err(e) => {
@@ -591,6 +639,7 @@ pub async fn chat_completions(
     };
 
     let base = state.upstream_base();
+    let timeout = state.request_timeout();
     let target_url = if req.stream {
         format!("{base}/v1beta/models/{clean_model}:streamGenerateContent?alt=sse")
     } else {
@@ -601,8 +650,9 @@ pub async fn chat_completions(
     let mut tried_ids = Vec::with_capacity(max_attempts);
     let mut last_err: Option<(StatusCode, String)> = None;
 
+    let cooldown_model = Some(clean_model.as_str());
     for _ in 0..max_attempts {
-        let selected = match state.pool.pick_next_key(&tried_ids) {
+        let selected = match state.pool.pick_next_key_for_model(cooldown_model, &tried_ids) {
             Ok(k) => k,
             Err(ex) => {
                 if let Some((code, msg)) = last_err {
@@ -615,9 +665,11 @@ pub async fn chat_completions(
         };
         tried_ids.push(selected.id.clone());
 
+        let attempt_start = std::time::Instant::now();
         let upstream_resp = match state
             .http
             .post(&target_url)
+            .timeout(timeout)
             .header("x-goog-api-key", &selected.key)
             .header("content-type", "application/json")
             .header("accept-encoding", "identity")
@@ -627,8 +679,22 @@ pub async fn chat_completions(
         {
             Ok(r) => r,
             Err(e) => {
+                let latency_ms = attempt_start.elapsed().as_millis() as u64;
                 let reason = format!("upstream transport error: {e}");
-                state.pool.record_failure(&selected.id, None, &reason);
+                state
+                    .pool
+                    .record_failure_for_model(&selected.id, cooldown_model, None, &reason);
+                state.stats.record(
+                    "openai",
+                    &clean_model,
+                    &selected.id,
+                    &selected.label,
+                    &selected.key,
+                    0,
+                    false,
+                    latency_ms,
+                    Some(&reason),
+                );
                 last_err = Some((StatusCode::BAD_GATEWAY, reason));
                 continue;
             }
@@ -638,9 +704,22 @@ pub async fn chat_completions(
         let code = status.as_u16();
         if should_retry_status(code) {
             let txt = upstream_resp.text().await.unwrap_or_default();
+            let latency_ms = attempt_start.elapsed().as_millis() as u64;
+            let reason = format!("HTTP {code}: {txt}");
             state
                 .pool
-                .record_failure(&selected.id, Some(code), &format!("HTTP {code}: {txt}"));
+                .record_failure_for_model(&selected.id, cooldown_model, Some(code), &reason);
+            state.stats.record(
+                "openai",
+                &clean_model,
+                &selected.id,
+                &selected.label,
+                &selected.key,
+                code,
+                false,
+                latency_ms,
+                Some(&reason),
+            );
             last_err = Some((
                 StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_GATEWAY),
                 txt,
@@ -648,8 +727,20 @@ pub async fn chat_completions(
             continue;
         }
 
+        let latency_ms = attempt_start.elapsed().as_millis() as u64;
         if !status.is_success() {
             let txt = upstream_resp.text().await.unwrap_or_default();
+            state.stats.record(
+                "openai",
+                &clean_model,
+                &selected.id,
+                &selected.label,
+                &selected.key,
+                code,
+                false,
+                latency_ms,
+                Some(&txt),
+            );
             return (
                 StatusCode::from_u16(code).unwrap_or(StatusCode::BAD_REQUEST),
                 Json(json!({ "error": { "message": txt } })),
@@ -657,7 +748,20 @@ pub async fn chat_completions(
                 .into_response();
         }
 
-        state.pool.record_success(&selected.id);
+        state
+            .pool
+            .record_success_for_model(&selected.id, cooldown_model);
+        state.stats.record(
+            "openai",
+            &clean_model,
+            &selected.id,
+            &selected.label,
+            &selected.key,
+            code,
+            true,
+            latency_ms,
+            None,
+        );
 
         if !req.stream {
             let raw_bytes = match upstream_resp.bytes().await {

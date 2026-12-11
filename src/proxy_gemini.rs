@@ -104,6 +104,20 @@ pub fn build_upstream_headers(incoming: &HeaderMap, api_key: &str) -> HeaderMap 
     out
 }
 
+fn extract_gemini_model(path: &str) -> String {
+    if let Some(after) = path.split("/models/").nth(1) {
+        let model_part = after.split(':').next().unwrap_or(after);
+        let trimmed = model_part.trim_end_matches('/');
+        if !trimmed.is_empty() {
+            return trimmed.to_string();
+        }
+    }
+    if path.ends_with("/models") {
+        return "models.list".to_string();
+    }
+    path.trim_start_matches('/').to_string()
+}
+
 /// Transparent zero-copy streaming reverse proxy for `/v1beta/*` (and `/gemini/v1beta/*`).
 /// Never deserializes the request body into JSON structs.
 pub async fn proxy_gemini_native(
@@ -122,9 +136,11 @@ pub async fn proxy_gemini_native(
     let upstream_path = raw_path
         .strip_prefix("/gemini")
         .unwrap_or(raw_path);
+    let model_name = extract_gemini_model(upstream_path);
 
     let sanitized_q = sanitize_query(uri.query());
     let base = state.upstream_base();
+    let timeout = state.request_timeout();
     let target_url = if sanitized_q.is_empty() {
         format!("{base}{upstream_path}")
     } else {
@@ -132,12 +148,19 @@ pub async fn proxy_gemini_native(
     };
 
     let is_sse_path = upstream_path.contains(":streamGenerateContent");
+    let cooldown_model = if upstream_path.contains(":generateContent")
+        || upstream_path.contains(":streamGenerateContent")
+    {
+        Some(model_name.as_str())
+    } else {
+        None
+    };
     let max_attempts = state.pool.enabled_count().max(1);
     let mut tried_ids: Vec<String> = Vec::with_capacity(max_attempts);
     let mut last_upstream_err: Option<(StatusCode, String)> = None;
 
     for _ in 0..max_attempts {
-        let selected = match state.pool.pick_next_key(&tried_ids) {
+        let selected = match state.pool.pick_next_key_for_model(cooldown_model, &tried_ids) {
             Ok(k) => k,
             Err(ex) => {
                 if let Some((code, msg)) = last_upstream_err {
@@ -163,6 +186,7 @@ pub async fn proxy_gemini_native(
         let mut req_builder = state
             .http
             .request(method.clone(), &target_url)
+            .timeout(timeout)
             .headers(req_headers);
 
         if !body.is_empty() {
@@ -170,11 +194,26 @@ pub async fn proxy_gemini_native(
             req_builder = req_builder.body(body.clone());
         }
 
+        let attempt_start = std::time::Instant::now();
         let upstream_resp = match req_builder.send().await {
             Ok(r) => r,
             Err(e) => {
+                let latency_ms = attempt_start.elapsed().as_millis() as u64;
                 let reason = format!("upstream transport error: {e}");
-                state.pool.record_failure(&selected.id, None, &reason);
+                state
+                    .pool
+                    .record_failure_for_model(&selected.id, cooldown_model, None, &reason);
+                state.stats.record(
+                    "gemini",
+                    &model_name,
+                    &selected.id,
+                    &selected.label,
+                    &selected.key,
+                    0,
+                    false,
+                    latency_ms,
+                    Some(&reason),
+                );
                 last_upstream_err = Some((StatusCode::BAD_GATEWAY, reason));
                 continue;
             }
@@ -188,10 +227,25 @@ pub async fn proxy_gemini_native(
                 .text()
                 .await
                 .unwrap_or_else(|_| format!("HTTP {status_code}"));
+            let latency_ms = attempt_start.elapsed().as_millis() as u64;
             let reason = format!("HTTP {status_code}: {err_text}");
-            state
-                .pool
-                .record_failure(&selected.id, Some(status_code), &reason);
+            state.pool.record_failure_for_model(
+                &selected.id,
+                cooldown_model,
+                Some(status_code),
+                &reason,
+            );
+            state.stats.record(
+                "gemini",
+                &model_name,
+                &selected.id,
+                &selected.label,
+                &selected.key,
+                status_code,
+                false,
+                latency_ms,
+                Some(&reason),
+            );
             last_upstream_err = Some((
                 StatusCode::from_u16(status_code).unwrap_or(StatusCode::BAD_GATEWAY),
                 err_text,
@@ -199,10 +253,46 @@ pub async fn proxy_gemini_native(
             continue;
         }
 
+        let latency_ms = attempt_start.elapsed().as_millis() as u64;
         // Upstream returned a non-retryable response (200 OK or 400/404 client error).
         // Commit immediately and stream zero-copy to client — never retry once committed.
         if status.is_success() {
-            state.pool.record_success(&selected.id);
+            state
+                .pool
+                .record_success_for_model(&selected.id, cooldown_model);
+            state.stats.record(
+                "gemini",
+                &model_name,
+                &selected.id,
+                &selected.label,
+                &selected.key,
+                status_code,
+                true,
+                latency_ms,
+                None,
+            );
+        } else {
+            let err_text = upstream_resp
+                .text()
+                .await
+                .unwrap_or_else(|_| format!("HTTP {status_code}"));
+            state.stats.record(
+                "gemini",
+                &model_name,
+                &selected.id,
+                &selected.label,
+                &selected.key,
+                status_code,
+                false,
+                latency_ms,
+                Some(&err_text),
+            );
+            return (
+                StatusCode::from_u16(status_code).unwrap_or(StatusCode::BAD_REQUEST),
+                [(axum::http::header::CONTENT_TYPE, "application/json")],
+                err_text,
+            )
+                .into_response();
         }
 
         let is_sse_resp = is_sse_path

@@ -1,5 +1,7 @@
 /target
 config.json
 config.json.tmp
+stats.json
+stats.json.tmp
 *.log
 .DS_Store

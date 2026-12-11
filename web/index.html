@@ -1,0 +1,497 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gemini Gate · 控制台</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--card2:#1c2128;--bd:#30363d;--fg:#e6edf3;--mut:#8b949e;--acc:#58a6ff;--ok:#3fb950;--warn:#d29922;--err:#f85149}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg);padding:18px;max-width:1180px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:14px;flex-wrap:wrap;gap:10px}
+h1{font-size:19px;font-weight:600;display:flex;align-items:center;gap:8px}
+h2{font-size:15px;font-weight:600;margin-bottom:10px}
+.tag{font-size:11px;padding:2px 7px;border-radius:12px;background:#1f6feb33;color:var(--acc);border:1px solid #1f6feb66}
+.tabs{display:flex;gap:6px;border-bottom:1px solid var(--bd);margin-bottom:16px;flex-wrap:wrap}
+.tab{background:none;border:none;border-bottom:2px solid transparent;border-radius:0;padding:8px 14px;color:var(--mut);font-weight:500;cursor:pointer}
+.tab:hover{color:var(--fg);border-color:transparent}
+.tab.active{color:var(--acc);border-bottom-color:var(--acc)}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(175px,1fr));gap:10px;margin-bottom:14px}
+.grid2{display:grid;grid-template-columns:repeat(auto-fit,minmax(220px,1fr));gap:10px;margin-bottom:14px}
+.stat{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px}
+.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:20px;font-weight:600;margin-top:2px}.stat .sub{font-size:12px;color:var(--mut);margin-top:4px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:14px;margin-bottom:14px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,textarea,select{background:#0d1117;border:1px solid var(--bd);color:var(--fg);border-radius:6px;padding:6px 10px;font:inherit;outline:none}
+input:focus,textarea:focus,select:focus{border-color:var(--acc)}
+button{background:#21262d;color:var(--fg);border:1px solid var(--bd);border-radius:6px;padding:6px 11px;font:inherit;cursor:pointer;font-size:13px}
+button:hover{border-color:var(--acc)}
+button:disabled{opacity:.5;cursor:not-allowed}
+button.pri{background:#238636;border-color:#2ea043}button.pri:hover{background:#2ea043}
+button.dan{color:var(--err)}button.dan:hover{border-color:var(--err)}
+button.sm{padding:3px 8px;font-size:12px}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:8px 7px;border-bottom:1px solid var(--bd);vertical-align:middle}
+th{color:var(--mut);font-weight:500;white-space:nowrap}
+tr.clickable:hover{background:#1c212888;cursor:pointer}
+.pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:500;white-space:nowrap}
+.ok{background:#23863633;color:var(--ok)}.warn{background:#9e6a0333;color:var(--warn)}.err{background:#f8514933;color:var(--err)}.off{background:#30363d88;color:var(--mut)}
+.errtxt{font-size:11px;color:var(--err);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.mut{color:var(--mut);font-size:12px}
+.hide{display:none!important}
+.bar-bg{height:6px;background:#21262d;border-radius:4px;overflow:hidden;min-width:80px}
+.bar-fg{height:100%;background:var(--acc);border-radius:4px}
+.form-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(240px,1fr));gap:12px}
+.field{display:flex;flex-direction:column;gap:4px}
+.field label{font-size:12px;color:var(--mut)}
+.modal-bg{position:fixed;inset:0;background:#000000aa;display:flex;align-items:center;justify-content:center;padding:16px;z-index:20}
+.modal{background:var(--card);border:1px solid var(--bd);border-radius:10px;max-width:760px;width:100%;max-height:85vh;overflow-y:auto;padding:18px}
+pre{background:#0d1117;border:1px solid var(--bd);border-radius:6px;padding:10px;font-size:12px;overflow-x:auto;white-space:pre-wrap;word-break:break-all;margin-top:6px}
+#toast{position:fixed;bottom:18px;right:18px;background:#1f242c;border:1px solid var(--bd);padding:9px 14px;border-radius:8px;font-size:13px;display:none;z-index:30}
+.login{max-width:380px;margin:10vh auto}
+</style>
+</head>
+<body>
+<div id="loginBox" class="card login hide">
+  <h1 style="margin-bottom:12px">Gemini Gate 控制台</h1>
+  <div class="field" style="margin-bottom:10px" id="apiBaseField">
+    <label>后端网关地址（同域部署留空，Cloudflare Pages 填如 https://api.example.com）</label>
+    <input id="baseInput" placeholder="留空表示当前域名">
+  </div>
+  <div class="field" style="margin-bottom:12px">
+    <label>管理密码 (admin_password)</label>
+    <input id="pwInput" type="password" placeholder="输入管理密码">
+  </div>
+  <button class="pri" style="width:100%" onclick="doLogin()">登录</button>
+</div>
+
+<div id="app" class="hide">
+  <header>
+    <h1>Gemini Gate <span id="ver" class="tag">v0.2.0</span><span id="hostTag" class="mut"></span></h1>
+    <div class="row">
+      <button onclick="uncooldownAll()">全部解冷</button>
+      <button onclick="refreshCurrent()">刷新</button>
+      <button onclick="logout()">退出</button>
+    </div>
+  </header>
+
+  <div class="tabs">
+    <button class="tab active" data-tab="overview" onclick="switchTab('overview')">概览统计</button>
+    <button class="tab" data-tab="keys" onclick="switchTab('keys')">Key 池管理</button>
+    <button class="tab" data-tab="logs" onclick="switchTab('logs')">请求与错误日志</button>
+    <button class="tab" data-tab="settings" onclick="switchTab('settings')">系统配置</button>
+  </div>
+
+  <!-- Tab 1: Overview -->
+  <section id="tab-overview">
+    <div class="grid">
+      <div class="stat"><div class="k">常驻内存 (VmRSS)</div><div class="v" id="sRss">-</div><div class="sub">目标 &lt; 10 MB</div></div>
+      <div class="stat"><div class="k">运行时间</div><div class="v" id="sUp">-</div><div class="sub" id="sCool">冷却中: -</div></div>
+      <div class="stat"><div class="k">可用 / 总 Key</div><div class="v" id="sKeys">-</div><div class="sub" id="sEn">已启用: -</div></div>
+      <div class="stat"><div class="k">累计成功 / 失败</div><div class="v" id="sReq">-</div><div class="sub" id="sRate">总成功率: -</div></div>
+    </div>
+
+    <h2>分时段调用统计</h2>
+    <div class="grid2" id="winCards"></div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <h2 style="margin:0">模型调用分布</h2>
+        <span class="mut">统计包含所有上游尝试（持久化至 stats.json）</span>
+      </div>
+      <table>
+        <thead><tr><th>模型</th><th>总请求</th><th>成功 / 失败</th><th>成功率</th><th>占比</th></tr></thead>
+        <tbody id="modelTbody"></tbody>
+      </table>
+    </div>
+  </section>
+
+  <!-- Tab 2: Keys -->
+  <section id="tab-keys" class="hide">
+    <div class="card">
+      <div class="row" style="margin-bottom:8px;justify-content:space-between">
+        <strong>新增 Google AI Studio API Key</strong>
+        <span class="mut">支持多行批量粘贴，保存后原子写入 config.json</span>
+      </div>
+      <div class="row" style="align-items:flex-start">
+        <textarea id="newKey" rows="2" style="flex:1;min-width:240px" placeholder="AIzaSy...（可每行一个批量添加）"></textarea>
+        <input id="newLabel" placeholder="备注标签（可选）" style="width:150px">
+        <button class="pri" onclick="addKey()">添加并保存</button>
+      </div>
+    </div>
+
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <div class="row">
+          <input id="keySearch" placeholder="搜索标签 / Key" oninput="renderKeys()" style="width:180px">
+          <select id="keyFilter" onchange="renderKeys()">
+            <option value="all">全部状态</option>
+            <option value="ready">就绪</option>
+            <option value="cooling">冷却中</option>
+            <option value="disabled">已禁用</option>
+          </select>
+        </div>
+        <div class="row">
+          <button class="sm" onclick="batchAction('test')">批量测试</button>
+          <button class="sm" onclick="batchAction('uncooldown')">批量解冷</button>
+          <button class="sm" onclick="batchAction('enable')">批量启用</button>
+          <button class="sm" onclick="batchAction('disable')">批量禁用</button>
+          <button class="sm" onclick="batchAction('reset_counts')">重置计数</button>
+          <button class="sm dan" onclick="batchAction('delete')">批量删除</button>
+        </div>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead>
+            <tr>
+              <th><input type="checkbox" id="chkAll" onclick="toggleAllChk(this.checked)"></th>
+              <th>标签</th>
+              <th>Key (脱敏)</th>
+              <th>状态</th>
+              <th>成功 / 失败</th>
+              <th>最近错误</th>
+              <th>操作</th>
+            </tr>
+          </thead>
+          <tbody id="keyTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tab 3: Logs -->
+  <section id="tab-logs" class="hide">
+    <div class="card">
+      <div class="row" style="justify-content:space-between;margin-bottom:10px">
+        <div class="row">
+          <select id="logStatus" onchange="loadLogs()">
+            <option value="all">全部状态</option>
+            <option value="ok">仅成功 (2xx)</option>
+            <option value="err">仅失败</option>
+            <option value="429">仅 429 限流</option>
+          </select>
+          <select id="logKey" onchange="loadLogs()">
+            <option value="">全部 Key</option>
+          </select>
+          <input id="logSearch" placeholder="搜索模型 / 错误关键字" onkeydown="if(event.key==='Enter')loadLogs()" style="width:200px">
+          <button class="sm" onclick="loadLogs()">查询</button>
+        </div>
+        <button class="sm dan" onclick="clearLogs()">清空日志与统计</button>
+      </div>
+      <div style="overflow-x:auto">
+        <table>
+          <thead><tr><th>时间</th><th>协议</th><th>模型</th><th>Key</th><th>状态</th><th>耗时</th><th>详情（点击行展开）</th></tr></thead>
+          <tbody id="logTbody"></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+
+  <!-- Tab 4: Settings -->
+  <section id="tab-settings" class="hide">
+    <div class="card">
+      <h2>服务与熔断参数（热更新并写入 config.json）</h2>
+      <div class="form-grid" style="margin-bottom:14px">
+        <div class="field"><label>监听地址（只读，修改需改 config.json 重启）</label><input id="cfgListen" disabled></div>
+        <div class="field"><label>客户端访问 Token (proxy_token)</label><input id="cfgToken"></div>
+        <div class="field"><label>新管理密码（留空则不修改）</label><input id="cfgAdminPw" type="password" placeholder="留空保持原密码"></div>
+        <div class="field"><label>上游地址 (upstream_base_url)</label><input id="cfgUpstream"></div>
+        <div class="field"><label>请求超时秒数 (request_timeout_secs)</label><input id="cfgTimeout" type="number" min="5"></div>
+        <div class="field"><label>429 默认冷却秒数</label><input id="cfgC429" type="number" min="1"></div>
+        <div class="field"><label>连续 3 次 429 每日配额冷却秒数</label><input id="cfgCDaily" type="number" min="1"></div>
+        <div class="field"><label>5xx / 网络异常冷却秒数</label><input id="cfgC5xx" type="number" min="1"></div>
+      </div>
+      <button class="pri" onclick="saveConfig()">保存配置并热生效</button>
+    </div>
+
+    <div class="card">
+      <h2>TauriTavern / 客户端接入参考</h2>
+      <p class="mut">Google AI Studio 原生模式（零拷贝透传）：填写你的网关域名或 <span class="mono">http://&lt;VPS_IP&gt;:8000/v1beta</span>，API Key 填 <span class="mono">proxy_token</span>。</p>
+      <p class="mut" style="margin-top:6px">OpenAI 兼容模式：Base URL 填 <span class="mono">http://&lt;VPS_IP&gt;:8000/v1</span>，API Key 填 <span class="mono">proxy_token</span>。</p>
+    </div>
+  </section>
+</div>
+
+<!-- Key Detail Modal -->
+<div id="modalBg" class="modal-bg hide" onclick="if(event.target===this)closeModal()">
+  <div class="modal">
+    <div class="row" style="justify-content:space-between;margin-bottom:12px">
+      <h2 id="mTitle" style="margin:0">Key 详情</h2>
+      <div class="row">
+        <button class="sm" id="mResetBtn">重置计数</button>
+        <button class="sm" onclick="closeModal()">关闭</button>
+      </div>
+    </div>
+    <div id="mBody"></div>
+  </div>
+</div>
+
+<div id="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let pw=sessionStorage.getItem('gg_pw')||'';
+let apiBase=(localStorage.getItem('gg_base')||'').replace(/\/+$/,'');
+let currentTab='overview',timer=null,lastStatus=null,selectedIds=new Set(),expandedLogId=null;
+
+function toast(m){const t=$('toast');t.textContent=m;t.style.display='block';clearTimeout(t._t);t._t=setTimeout(()=>t.style.display='none',3000)}
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+function fmtDur(s){if(s<60)return s+'s';if(s<3600)return Math.floor(s/60)+'m '+s%60+'s';return Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m'}
+function fmtTs(ts){const d=new Date(ts*1000);return d.toLocaleTimeString('zh-CN',{hour12:false})+' '+d.toLocaleDateString('zh-CN',{month:'2-digit',day:'2-digit'})}
+
+async function api(path,opt={}){
+  opt.headers=Object.assign({'X-Admin-Password':pw,'Content-Type':'application/json'},opt.headers||{});
+  const r=await fetch(apiBase+'/admin/api'+path,opt);
+  const d=await r.json().catch(()=>({}));
+  if(r.status===401){showLogin();throw new Error('密码错误或已过期')}
+  if(!r.ok)throw new Error(d.error||'请求失败 '+r.status);
+  return d;
+}
+
+function showLogin(){
+  clearInterval(timer);
+  $('app').classList.add('hide');
+  $('loginBox').classList.remove('hide');
+  $('baseInput').value=apiBase;
+  $('pwInput').focus();
+}
+
+async function doLogin(){
+  apiBase=$('baseInput').value.trim().replace(/\/+$/,'');
+  pw=$('pwInput').value.trim();
+  if(!pw)return;
+  try{
+    localStorage.setItem('gg_base',apiBase);
+    await refreshStatus();
+    sessionStorage.setItem('gg_pw',pw);
+    $('loginBox').classList.add('hide');
+    $('app').classList.remove('hide');
+    $('hostTag').textContent=apiBase?('· '+apiBase):'';
+    clearInterval(timer);
+    timer=setInterval(()=>{if(currentTab==='overview'||currentTab==='keys')refreshStatus();},5000);
+  }catch(e){toast(e.message)}
+}
+
+function logout(){sessionStorage.removeItem('gg_pw');pw='';showLogin()}
+
+function switchTab(t){
+  currentTab=t;
+  document.querySelectorAll('.tab').forEach(b=>b.classList.toggle('active',b.dataset.tab===t));
+  ['overview','keys','logs','settings'].forEach(x=>$('tab-'+x).classList.toggle('hide',x!==t));
+  refreshCurrent();
+}
+
+function refreshCurrent(){
+  if(currentTab==='overview'||currentTab==='keys')refreshStatus();
+  else if(currentTab==='logs')loadLogs();
+  else if(currentTab==='settings')loadConfig();
+}
+
+async function refreshStatus(){
+  const d=await api('/status');
+  lastStatus=d;
+  $('ver').textContent='v'+d.version;
+  $('sRss').textContent=d.rss_mb+' MB';
+  $('sUp').textContent=fmtDur(d.uptime_secs);
+  $('sKeys').textContent=(d.enabled_keys-d.cooling_keys)+' / '+d.total_keys;
+  $('sEn').textContent='已启用: '+d.enabled_keys;
+  $('sCool').textContent='冷却中: '+d.cooling_keys;
+
+  const w=d.stats.windows;
+  $('sReq').textContent=w.total.success+' / '+w.total.fail;
+  $('sRate').textContent='总成功率: '+w.total.success_rate+'%';
+
+  const labels=[['1m','最近 1 分钟'],['1h','最近 1 小时'],['24h','最近 24 小时'],['total','累计总计']];
+  $('winCards').innerHTML=labels.map(([k,name])=>{
+    const x=w[k]||{total:0,success:0,fail:0,success_rate:100,rpm:0};
+    return `<div class="stat"><div class="k">${name}</div><div class="v">${x.total} 次</div><div class="sub">成功 ${x.success} · 失败 ${x.fail} · ${x.success_rate}% · ${x.rpm} RPM</div></div>`;
+  }).join('');
+
+  const models=d.stats.models||[];
+  const maxTotal=models.length?Math.max(...models.map(m=>m.total),1):1;
+  $('modelTbody').innerHTML=models.length?models.map(m=>{
+    const rate=m.total?Math.round(m.success*1000/m.total)/10:100;
+    const pct=Math.round(m.total*100/maxTotal);
+    return `<tr><td class="mono">${esc(m.model)}</td><td>${m.total}</td><td class="mono">${m.success} / ${m.fail}</td><td>${rate}%</td><td><div class="bar-bg"><div class="bar-fg" style="width:${pct}%"></div></div></td></tr>`;
+  }).join(''):'<tr><td colspan="5" class="mut" style="text-align:center;padding:16px">暂无调用记录</td></tr>';
+
+  // Sync key dropdown in logs tab
+  const sel=$('logKey'),curVal=sel.value;
+  sel.innerHTML='<option value="">全部 Key</option>'+d.keys.map(k=>`<option value="${esc(k.id)}">${esc(k.label)} (${esc(k.masked_key)})</option>`).join('');
+  sel.value=curVal;
+
+  renderKeys();
+}
+
+function renderKeys(){
+  if(!lastStatus)return;
+  const q=$('keySearch').value.trim().toLowerCase();
+  const f=$('keyFilter').value;
+  const list=lastStatus.keys.filter(k=>{
+    if(q && !k.label.toLowerCase().includes(q) && !k.masked_key.toLowerCase().includes(q))return false;
+    if(f==='ready' && (!k.enabled || k.cooldown_remaining_secs>0))return false;
+    if(f==='cooling' && (!k.enabled || k.cooldown_remaining_secs<=0))return false;
+    if(f==='disabled' && k.enabled)return false;
+    return true;
+  });
+  const tb=$('keyTbody');
+  if(!list.length){tb.innerHTML='<tr><td colspan="7" class="mut" style="text-align:center;padding:18px">无匹配的 API Key</td></tr>';return;}
+  tb.innerHTML=list.map(k=>{
+    const st=!k.enabled?'<span class="pill off">已禁用</span>':k.cooldown_remaining_secs>0?`<span class="pill warn">冷却 ${fmtDur(k.cooldown_remaining_secs)}</span>`:'<span class="pill ok">就绪</span>';
+    const chk=selectedIds.has(k.id)?'checked':'';
+    return `<tr>
+      <td><input type="checkbox" ${chk} onchange="toggleChk('${k.id}',this.checked)"></td>
+      <td>${esc(k.label)}</td>
+      <td class="mono">${esc(k.masked_key)}</td>
+      <td>${st}</td>
+      <td class="mono">${k.success_count} / ${k.fail_count}</td>
+      <td><div class="errtxt" title="${esc(k.last_error||'')}">${esc(k.last_error||'-')}</div></td>
+      <td class="row">
+        <button class="sm" onclick="openKeyModal('${k.id}')">详情</button>
+        <button class="sm" onclick="testKey('${k.id}',this)">测试</button>
+        ${k.cooldown_remaining_secs>0?`<button class="sm" onclick="uncooldown('${k.id}')">解冷</button>`:''}
+        <button class="sm" onclick="toggleKey('${k.id}',${!k.enabled})">${k.enabled?'禁用':'启用'}</button>
+        <button class="sm dan" onclick="delKey('${k.id}')">删除</button>
+      </td>
+    </tr>`;
+  }).join('');
+}
+
+function toggleChk(id,on){on?selectedIds.add(id):selectedIds.delete(id)}
+function toggleAllChk(on){
+  if(!lastStatus)return;
+  lastStatus.keys.forEach(k=>on?selectedIds.add(k.id):selectedIds.delete(k.id));
+  renderKeys();
+}
+
+async function batchAction(action){
+  const ids=Array.from(selectedIds);
+  if(!ids.length)return toast('请先勾选要操作的 Key');
+  if(action==='delete'&&!confirm(`确定批量删除选中的 ${ids.length} 个 Key？`))return;
+  try{
+    const r=await api('/keys/batch',{method:'POST',body:JSON.stringify({action,ids})});
+    if(action==='test')toast(`批量测试完成：${r.ok_count}/${r.affected} 可用`);
+    else toast(`操作完成，影响 ${r.affected} 个 Key`);
+    if(action==='delete')selectedIds.clear();
+    $('chkAll').checked=false;
+    refreshStatus();
+  }catch(e){toast(e.message)}
+}
+
+async function openKeyModal(id){
+  try{
+    const d=await api('/keys/'+id+'/details');
+    const k=d.key;
+    $('mTitle').textContent=`Key 详情 · ${k.label} (${k.masked_key})`;
+    $('mResetBtn').onclick=async()=>{await api('/keys/'+id+'/reset-counts',{method:'POST'});toast('已重置该 Key 计数');openKeyModal(id);refreshStatus()};
+    const mHtml=d.models.length?d.models.map(m=>`<tr><td class="mono">${esc(m.model)}</td><td>${m.total}</td><td class="mono">${m.success} / ${m.fail}</td></tr>`).join(''):'<tr><td colspan="3" class="mut">暂无模型记录</td></tr>';
+    const lHtml=d.logs.length?d.logs.map(l=>`<tr><td class="mut">${fmtTs(l.ts)}</td><td class="mono">${esc(l.model)}</td><td><span class="pill ${l.ok?'ok':'err'}">${l.status||'ERR'}</span></td><td>${l.latency_ms}ms</td><td><div class="errtxt">${esc(l.error||'-')}</div></td></tr>`).join(''):'<tr><td colspan="5" class="mut">暂无近期日志</td></tr>';
+    $('mBody').innerHTML=`
+      <div class="grid" style="margin-bottom:12px">
+        <div class="stat"><div class="k">成功 / 失败</div><div class="v">${k.success_count} / ${k.fail_count}</div></div>
+        <div class="stat"><div class="k">连续 429</div><div class="v">${k.consecutive_429}</div></div>
+        <div class="stat"><div class="k">冷却剩余</div><div class="v">${k.cooldown_remaining_secs>0?fmtDur(k.cooldown_remaining_secs):'0s'}</div></div>
+      </div>
+      ${k.last_error?`<div style="margin-bottom:12px"><div class="mut">最近报错</div><pre>${esc(k.last_error)}</pre></div>`:''}
+      <h2>模型调用分布</h2>
+      <table style="margin-bottom:14px"><thead><tr><th>模型</th><th>总计</th><th>成功 / 失败</th></tr></thead><tbody>${mHtml}</tbody></table>
+      <h2>最近 30 条请求日志</h2>
+      <table><thead><tr><th>时间</th><th>模型</th><th>状态</th><th>耗时</th><th>信息</th></tr></thead><tbody>${lHtml}</tbody></table>`;
+    $('modalBg').classList.remove('hide');
+  }catch(e){toast(e.message)}
+}
+function closeModal(){$('modalBg').classList.add('hide')}
+
+async function loadLogs(){
+  try{
+    const p=new URLSearchParams({
+      limit:'150',
+      status:$('logStatus').value,
+      key_id:$('logKey').value,
+      search:$('logSearch').value.trim()
+    });
+    const d=await api('/logs?'+p.toString());
+    const tb=$('logTbody');
+    if(!d.logs.length){tb.innerHTML='<tr><td colspan="7" class="mut" style="text-align:center;padding:18px">暂无日志</td></tr>';return;}
+    tb.innerHTML=d.logs.map(l=>{
+      const pill=`<span class="pill ${l.ok?'ok':'err'}">${l.status||'NET'}</span>`;
+      const mainRow=`<tr class="clickable" onclick="toggleLogDetail(${l.id})">
+        <td class="mut mono">${fmtTs(l.ts)}</td>
+        <td><span class="tag">${esc(l.protocol)}</span></td>
+        <td class="mono">${esc(l.model)}</td>
+        <td>${esc(l.key_label)} <span class="mut mono">${esc(l.masked_key)}</span></td>
+        <td>${pill}</td>
+        <td class="mono">${l.latency_ms}ms</td>
+        <td><div class="errtxt">${esc(l.error||'OK')}</div></td>
+      </tr>`;
+      const detailRow=expandedLogId===l.id?`<tr><td colspan="7"><pre>${esc(l.error_detail||l.error||'无更多错误详情')}</pre></td></tr>`:'';
+      return mainRow+detailRow;
+    }).join('');
+  }catch(e){toast(e.message)}
+}
+function toggleLogDetail(id){expandedLogId=(expandedLogId===id?null:id);loadLogs()}
+
+async function clearLogs(){
+  if(!confirm('确定清空全部请求日志和分时段统计数据？'))return;
+  try{await api('/logs',{method:'DELETE'});toast('已清空');loadLogs();refreshStatus()}catch(e){toast(e.message)}
+}
+
+async function loadConfig(){
+  try{
+    const c=await api('/config');
+    $('cfgListen').value=c.listen;
+    $('cfgToken').value=c.proxy_token;
+    $('cfgAdminPw').value='';
+    $('cfgUpstream').value=c.upstream_base_url;
+    $('cfgTimeout').value=c.request_timeout_secs;
+    $('cfgC429').value=c.cooldown_429_secs;
+    $('cfgCDaily').value=c.cooldown_daily_secs;
+    $('cfgC5xx').value=c.cooldown_5xx_secs;
+  }catch(e){toast(e.message)}
+}
+
+async function saveConfig(){
+  const body={
+    proxy_token:$('cfgToken').value.trim(),
+    upstream_base_url:$('cfgUpstream').value.trim(),
+    request_timeout_secs:Number($('cfgTimeout').value),
+    cooldown_429_secs:Number($('cfgC429').value),
+    cooldown_daily_secs:Number($('cfgCDaily').value),
+    cooldown_5xx_secs:Number($('cfgC5xx').value)
+  };
+  const newPw=$('cfgAdminPw').value.trim();
+  if(newPw)body.admin_password=newPw;
+  try{
+    await api('/config',{method:'PUT',body:JSON.stringify(body)});
+    if(newPw){pw=newPw;sessionStorage.setItem('gg_pw',pw);$('cfgAdminPw').value='';}
+    toast('配置已保存并热生效');
+  }catch(e){toast(e.message)}
+}
+
+async function addKey(){
+  const key=$('newKey').value.trim(),label=$('newLabel').value.trim();
+  if(!key)return toast('请输入 API Key');
+  try{
+    const r=await api('/keys',{method:'POST',body:JSON.stringify({key,label:label||null})});
+    $('newKey').value='';$('newLabel').value='';
+    toast('已添加 '+r.added.length+' 个 Key');
+    refreshStatus();
+  }catch(e){toast(e.message)}
+}
+async function delKey(id){if(!confirm('确定删除该 Key 并写入 config.json？'))return;try{await api('/keys/'+id,{method:'DELETE'});toast('已删除');refreshStatus()}catch(e){toast(e.message)}}
+async function toggleKey(id,en){try{await api('/keys/'+id+'/toggle',{method:'POST',body:JSON.stringify({enabled:en})});refreshStatus()}catch(e){toast(e.message)}}
+async function uncooldown(id){try{await api('/keys/'+id+'/uncooldown',{method:'POST'});toast('已解除冷却');refreshStatus()}catch(e){toast(e.message)}}
+async function uncooldownAll(){try{const r=await api('/keys/uncooldown-all',{method:'POST'});toast('已解除 '+r.cleared_count+' 个 Key 冷却');refreshStatus()}catch(e){toast(e.message)}}
+async function testKey(id,btn){
+  btn.disabled=true;btn.textContent='测试中';
+  try{const r=await api('/keys/'+id+'/test',{method:'POST'});toast(r.ok?`连通正常 (${r.status}, ${r.latency_ms}ms)`:`失败 (${r.status}): ${r.error||''}`);refreshStatus()}
+  catch(e){toast(e.message)}
+  finally{btn.disabled=false;btn.textContent='测试'}
+}
+
+$('pwInput').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin()});
+if(pw){doLogin()}else{showLogin()}
+</script>
+</body>
+</html>

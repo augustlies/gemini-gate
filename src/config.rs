@@ -6,7 +6,7 @@ use std::path::{Path, PathBuf};
 pub const DEFAULT_LISTEN: &str = "0.0.0.0:8000";
 pub const DEFAULT_UPSTREAM_BASE_URL: &str = "https://generativelanguage.googleapis.com";
 pub const DEFAULT_REQUEST_TIMEOUT_SECS: u64 = 600;
-pub const DEFAULT_COOLDOWN_429_SECS: u64 = 60;
+pub const DEFAULT_COOLDOWN_429_SECS: u64 = 15;
 pub const DEFAULT_COOLDOWN_DAILY_SECS: u64 = 3600;
 pub const DEFAULT_COOLDOWN_5XX_SECS: u64 = 30;
 

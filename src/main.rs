@@ -5,12 +5,15 @@ mod key_pool;
 mod proxy_gemini;
 mod proxy_openai;
 mod state;
+mod stats;
 
 use crate::config::load_config;
 use crate::key_pool::{CooldownPolicy, KeyPool};
 use crate::state::AppState;
+use crate::stats::{stats_path_for_config, StatsStore};
 use axum::extract::DefaultBodyLimit;
 use axum::http::StatusCode;
+use axum::middleware;
 use axum::routing::{any, delete, get, post};
 use axum::{Json, Router};
 use serde_json::json;
@@ -22,6 +25,32 @@ use std::time::{Duration, Instant};
 const MAX_BODY_LIMIT_BYTES: usize = 64 * 1024 * 1024;
 
 pub fn build_router(state: AppState) -> Router {
+    let admin_api = Router::new()
+        .route("/status", get(admin::admin_status))
+        .route("/stats", get(admin::admin_stats))
+        .route(
+            "/logs",
+            get(admin::admin_logs).delete(admin::admin_clear_logs),
+        )
+        .route(
+            "/config",
+            get(admin::admin_get_config).put(admin::admin_update_config),
+        )
+        .route("/keys", post(admin::admin_add_key))
+        .route("/keys/batch", post(admin::admin_batch_keys))
+        .route("/keys/uncooldown-all", post(admin::admin_uncooldown_all))
+        .route("/keys/{id}", delete(admin::admin_delete_key))
+        .route("/keys/{id}/details", get(admin::admin_key_details))
+        .route("/keys/{id}/toggle", post(admin::admin_toggle_key))
+        .route("/keys/{id}/uncooldown", post(admin::admin_uncooldown_key))
+        .route(
+            "/keys/{id}/reset-counts",
+            post(admin::admin_reset_key_counts),
+        )
+        .route("/keys/{id}/test", post(admin::admin_test_key))
+        .route("/{*rest}", any(|| async { StatusCode::NO_CONTENT }))
+        .layer(middleware::from_fn(admin::admin_cors_middleware));
+
     Router::new()
         .route("/health", get(health_check))
         // Native Gemini REST endpoints (zero-copy passthrough)
@@ -41,25 +70,10 @@ pub fn build_router(state: AppState) -> Router {
             "/v1/chat/completions",
             post(proxy_openai::chat_completions),
         )
-        // Embedded Admin Web Console & API
+        // Embedded Admin Web Console & CORS-enabled API
         .route("/admin", get(admin::admin_page))
         .route("/admin/", get(admin::admin_page))
-        .route("/admin/api/status", get(admin::admin_status))
-        .route("/admin/api/keys", post(admin::admin_add_key))
-        .route("/admin/api/keys/{id}", delete(admin::admin_delete_key))
-        .route(
-            "/admin/api/keys/{id}/toggle",
-            post(admin::admin_toggle_key),
-        )
-        .route(
-            "/admin/api/keys/{id}/uncooldown",
-            post(admin::admin_uncooldown_key),
-        )
-        .route(
-            "/admin/api/keys/uncooldown-all",
-            post(admin::admin_uncooldown_all),
-        )
-        .route("/admin/api/keys/{id}/test", post(admin::admin_test_key))
+        .nest("/admin/api", admin_api)
         .layer(DefaultBodyLimit::max(MAX_BODY_LIMIT_BYTES))
         .with_state(state)
 }
@@ -144,16 +158,31 @@ async fn main() {
         cooldown_5xx_secs: cfg.cooldown_5xx_secs,
     };
     let pool = KeyPool::from_configs(&cfg.keys, policy);
+    let stats_path = stats_path_for_config(&config_path);
+    let stats = StatsStore::load_or_new(stats_path.clone());
     let listen_addr = cfg.listen.clone();
     let key_count = cfg.keys.len();
 
     let state = AppState {
         http,
         pool,
+        stats: stats.clone(),
         config_path: config_path.clone(),
         config: Arc::new(RwLock::new(cfg)),
         started_at: Instant::now(),
     };
+
+    // Periodically flush stats.json if modified (every 30s).
+    let flush_stats = stats.clone();
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(Duration::from_secs(30));
+        loop {
+            interval.tick().await;
+            if let Err(e) = flush_stats.flush_if_dirty() {
+                eprintln!("[gemini-gate] WARN: failed to persist stats: {e}");
+            }
+        }
+    });
 
     let listener = match tokio::net::TcpListener::bind(&listen_addr).await {
         Ok(l) => l,
@@ -164,10 +193,11 @@ async fn main() {
     };
 
     eprintln!(
-        "[gemini-gate] v{} listening on http://{} (config: {}, keys: {})",
+        "[gemini-gate] v{} listening on http://{} (config: {}, stats: {}, keys: {})",
         env!("CARGO_PKG_VERSION"),
         listen_addr,
         config_path.display(),
+        stats_path.display(),
         key_count
     );
 
@@ -177,7 +207,12 @@ async fn main() {
         .await
     {
         eprintln!("[gemini-gate] ERROR: server exited with error: {e}");
+        let _ = stats.flush_if_dirty();
         std::process::exit(1);
+    }
+
+    if let Err(e) = stats.flush_if_dirty() {
+        eprintln!("[gemini-gate] WARN: failed final stats flush: {e}");
     }
 }
 
@@ -294,10 +329,17 @@ mod integration_tests {
             cooldown_daily_secs: 3600,
             cooldown_5xx_secs: 30,
         };
+        let nanos = std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.as_nanos())
+            .unwrap_or(0);
+        let cfg_path = std::env::temp_dir().join(format!("gemini_gate_test_cfg_{nanos}.json"));
+        let stats_path = std::env::temp_dir().join(format!("gemini_gate_test_stats_{nanos}.json"));
         AppState {
             http: reqwest::Client::new(),
             pool: KeyPool::from_configs(&cfg.keys, policy),
-            config_path: std::env::temp_dir().join("gemini_gate_unused_test.json"),
+            stats: StatsStore::load_or_new(stats_path),
+            config_path: cfg_path,
             config: Arc::new(RwLock::new(cfg)),
             started_at: Instant::now(),
         }
@@ -316,7 +358,7 @@ mod integration_tests {
             .body(Body::from(r#"{"contents":[{"parts":[{"text":"hi"}]}]}"#))
             .unwrap();
 
-        let resp = app.oneshot(req).await.unwrap();
+        let resp = app.clone().oneshot(req).await.unwrap();
         assert_eq!(resp.status(), StatusCode::OK);
         assert_eq!(
             resp.headers()
@@ -335,6 +377,26 @@ mod integration_tests {
         assert!(snap[0].cooldown_remaining_secs > 0);
         assert!(snap[1].cooldown_remaining_secs > 0);
         assert_eq!(snap[2].success_count, 1);
+
+        // Verify stats and logs recorded all 3 attempts (429, 503, 200).
+        let logs_req = Request::builder()
+            .method("GET")
+            .uri("/admin/api/logs?limit=10")
+            .header("x-admin-password", "test-admin-pw")
+            .body(Body::empty())
+            .unwrap();
+        let logs_resp = app.oneshot(logs_req).await.unwrap();
+        assert_eq!(logs_resp.status(), StatusCode::OK);
+        assert_eq!(
+            logs_resp
+                .headers()
+                .get("access-control-allow-origin")
+                .and_then(|v| v.to_str().ok()),
+            Some("*")
+        );
+        let logs_bytes = logs_resp.into_body().collect().await.unwrap().to_bytes();
+        let logs_json: serde_json::Value = serde_json::from_slice(&logs_bytes).unwrap();
+        assert_eq!(logs_json["logs"].as_array().unwrap().len(), 3);
     }
 
     #[tokio::test]
@@ -374,6 +436,57 @@ mod integration_tests {
         let mbytes = mresp.into_body().collect().await.unwrap().to_bytes();
         let ms = String::from_utf8_lossy(&mbytes);
         assert!(ms.contains("gemini-2.5-flash"));
+    }
+
+    #[tokio::test]
+    async fn admin_cors_batch_and_config_hot_reload_work() {
+        let state = make_test_state("http://127.0.0.1:9".to_string());
+        let cfg_path = state.config_path.clone();
+        let app = build_router(state.clone());
+
+        // CORS preflight
+        let preflight = Request::builder()
+            .method("OPTIONS")
+            .uri("/admin/api/status")
+            .body(Body::empty())
+            .unwrap();
+        let pre_resp = app.clone().oneshot(preflight).await.unwrap();
+        assert_eq!(pre_resp.status(), StatusCode::NO_CONTENT);
+        assert_eq!(
+            pre_resp
+                .headers()
+                .get("access-control-allow-origin")
+                .and_then(|v| v.to_str().ok()),
+            Some("*")
+        );
+
+        // Batch disable k1 and k2
+        let batch_req = Request::builder()
+            .method("POST")
+            .uri("/admin/api/keys/batch")
+            .header("x-admin-password", "test-admin-pw")
+            .header("content-type", "application/json")
+            .body(Body::from(r#"{"action":"disable","ids":["k1","k2"]}"#))
+            .unwrap();
+        let batch_resp = app.clone().oneshot(batch_req).await.unwrap();
+        assert_eq!(batch_resp.status(), StatusCode::OK);
+        assert_eq!(state.pool.enabled_count(), 1);
+
+        // Update config live
+        let cfg_req = Request::builder()
+            .method("PUT")
+            .uri("/admin/api/config")
+            .header("x-admin-password", "test-admin-pw")
+            .header("content-type", "application/json")
+            .body(Body::from(
+                r#"{"proxy_token":"updated-tok","cooldown_429_secs":90}"#,
+            ))
+            .unwrap();
+        let cfg_resp = app.oneshot(cfg_req).await.unwrap();
+        assert_eq!(cfg_resp.status(), StatusCode::OK);
+        assert_eq!(state.proxy_token(), "updated-tok");
+
+        let _ = std::fs::remove_file(&cfg_path);
     }
 
     #[tokio::test]
