@@ -1,0 +1,22 @@
+{
+  "listen": "0.0.0.0:8000",
+  "proxy_token": "change-me-to-a-strong-client-token",
+  "admin_password": "change-me-to-a-strong-admin-password",
+  "upstream_base_url": "https://generativelanguage.googleapis.com",
+  "request_timeout_secs": 600,
+  "cooldown_429_secs": 60,
+  "cooldown_daily_secs": 3600,
+  "cooldown_5xx_secs": 30,
+  "keys": [
+    {
+      "key": "AIzaSyREPLACE_WITH_YOUR_FIRST_KEY",
+      "label": "account-1",
+      "enabled": true
+    },
+    {
+      "key": "AIzaSyREPLACE_WITH_YOUR_SECOND_KEY",
+      "label": "account-2",
+      "enabled": true
+    }
+  ]
+}

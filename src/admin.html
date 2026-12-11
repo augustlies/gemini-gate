@@ -1,0 +1,208 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Gemini Gate · 控制台</title>
+<style>
+:root{--bg:#0d1117;--card:#161b22;--bd:#30363d;--fg:#e6edf3;--mut:#8b949e;--acc:#58a6ff;--ok:#3fb950;--warn:#d29922;--err:#f85149}
+*{box-sizing:border-box;margin:0;padding:0}
+body{font:14px/1.5 -apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--fg);padding:20px;max-width:1080px;margin:0 auto}
+header{display:flex;justify-content:space-between;align-items:center;margin-bottom:18px;flex-wrap:wrap;gap:10px}
+h1{font-size:19px;font-weight:600;display:flex;align-items:center;gap:8px}
+.tag{font-size:11px;padding:2px 7px;border-radius:12px;background:#1f6feb33;color:var(--acc);border:1px solid #1f6feb66}
+.grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-bottom:16px}
+.stat{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:12px}
+.stat .k{font-size:12px;color:var(--mut)}.stat .v{font-size:20px;font-weight:600;margin-top:2px}
+.card{background:var(--card);border:1px solid var(--bd);border-radius:8px;padding:14px;margin-bottom:16px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+input,textarea{background:#0d1117;border:1px solid var(--bd);color:var(--fg);border-radius:6px;padding:7px 10px;font:inherit;outline:none}
+input:focus,textarea:focus{border-color:var(--acc)}
+button{background:#21262d;color:var(--fg);border:1px solid var(--bd);border-radius:6px;padding:6px 11px;font:inherit;cursor:pointer}
+button:hover{border-color:var(--acc)}
+button.pri{background:#238636;border-color:#2ea043}
+button.pri:hover{background:#2ea043}
+button.dan{color:var(--err)}button.dan:hover{border-color:var(--err)}
+table{width:100%;border-collapse:collapse;font-size:13px}
+th,td{text-align:left;padding:9px 8px;border-bottom:1px solid var(--bd);vertical-align:middle}
+th{color:var(--mut);font-weight:500}
+.pill{display:inline-block;padding:2px 8px;border-radius:10px;font-size:11px;font-weight:500}
+.ok{background:#23863633;color:var(--ok)}.warn{background:#9e6a0333;color:var(--warn)}.off{background:#30363d88;color:var(--mut)}
+.errtxt{font-size:11px;color:var(--err);max-width:240px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.mono{font-family:ui-monospace,SFMono-Regular,Menlo,monospace}
+.hide{display:none}
+#toast{position:fixed;bottom:18px;right:18px;background:#1f242c;border:1px solid var(--bd);padding:9px 14px;border-radius:8px;font-size:13px;display:none;z-index:9}
+.login{max-width:340px;margin:12vh auto}
+</style>
+</head>
+<body>
+<div id="loginBox" class="card login hide">
+  <h1 style="margin-bottom:12px">Gemini Gate 控制台</h1>
+  <div class="row" style="flex-direction:column;align-items:stretch">
+    <input id="pwInput" type="password" placeholder="输入管理密码 (admin_password)">
+    <button class="pri" onclick="doLogin()">登录</button>
+  </div>
+</div>
+
+<div id="app" class="hide">
+  <header>
+    <h1>Gemini Gate <span id="ver" class="tag">v0.1.0</span></h1>
+    <div class="row">
+      <button onclick="uncooldownAll()">全部解除冷却</button>
+      <button onclick="refresh()">刷新</button>
+      <button onclick="logout()">退出</button>
+    </div>
+  </header>
+
+  <div class="grid">
+    <div class="stat"><div class="k">常驻内存 (VmRSS)</div><div class="v" id="sRss">-</div></div>
+    <div class="stat"><div class="k">运行时间</div><div class="v" id="sUp">-</div></div>
+    <div class="stat"><div class="k">可用 / 总 Key</div><div class="v" id="sKeys">-</div></div>
+    <div class="stat"><div class="k">成功 / 失败</div><div class="v" id="sReq">-</div></div>
+  </div>
+
+  <div class="card">
+    <div class="row" style="margin-bottom:8px;justify-content:space-between">
+      <strong>新增 Google AI Studio API Key</strong>
+      <span style="font-size:12px;color:var(--mut)">支持多行批量粘贴，保存后原子写入 config.json</span>
+    </div>
+    <div class="row" style="align-items:flex-start">
+      <textarea id="newKey" rows="2" style="flex:1;min-width:240px" placeholder="AIzaSy...（可每行一个批量添加）"></textarea>
+      <input id="newLabel" placeholder="备注标签（可选）" style="width:150px">
+      <button class="pri" onclick="addKey()">添加并保存</button>
+    </div>
+  </div>
+
+  <div class="card" style="overflow-x:auto">
+    <table>
+      <thead>
+        <tr>
+          <th>标签</th>
+          <th>Key (脱敏)</th>
+          <th>状态</th>
+          <th>成功 / 失败</th>
+          <th>最近错误</th>
+          <th>操作</th>
+        </tr>
+      </thead>
+      <tbody id="tbody"></tbody>
+    </table>
+  </div>
+</div>
+<div id="toast"></div>
+
+<script>
+const $=id=>document.getElementById(id);
+let pw=sessionStorage.getItem('gg_pw')||'';
+let timer=null;
+
+function toast(msg){const t=$('toast');t.textContent=msg;t.style.display='block';clearTimeout(t._t);t._t=setTimeout(()=>t.style.display='none',2800)}
+function fmtTime(s){if(s<60)return s+'s';if(s<3600)return Math.floor(s/60)+'m '+s%60+'s';return Math.floor(s/3600)+'h '+Math.floor(s%3600/60)+'m'}
+
+async function api(path,opt={}){
+  opt.headers=Object.assign({'X-Admin-Password':pw,'Content-Type':'application/json'},opt.headers||{});
+  const r=await fetch('/admin/api'+path,opt);
+  const d=await r.json().catch(()=>({}));
+  if(r.status===401){showLogin();throw new Error('密码错误或已过期')}
+  if(!r.ok)throw new Error(d.error||'请求失败 '+r.status);
+  return d;
+}
+
+function showLogin(){
+  clearInterval(timer);
+  $('app').classList.add('hide');
+  $('loginBox').classList.remove('hide');
+  $('pwInput').focus();
+}
+
+async function doLogin(){
+  pw=$('pwInput').value.trim();
+  if(!pw)return;
+  try{
+    await refresh();
+    sessionStorage.setItem('gg_pw',pw);
+    $('loginBox').classList.add('hide');
+    $('app').classList.remove('hide');
+    clearInterval(timer);
+    timer=setInterval(refresh,5000);
+  }catch(e){toast(e.message)}
+}
+
+function logout(){sessionStorage.removeItem('gg_pw');pw='';showLogin()}
+
+async function refresh(){
+  const d=await api('/status');
+  $('ver').textContent='v'+d.version;
+  $('sRss').textContent=d.rss_mb+' MB';
+  $('sUp').textContent=fmtTime(d.uptime_secs);
+  $('sKeys').textContent=(d.enabled_keys-d.cooling_keys)+' / '+d.total_keys;
+  $('sReq').textContent=d.total_success+' / '+d.total_fail;
+  const tb=$('tbody');
+  tb.innerHTML='';
+  if(!d.keys.length){
+    tb.innerHTML='<tr><td colspan="6" style="color:var(--mut);text-align:center;padding:20px">暂无 API Key，请在上方添加</td></tr>';
+    return;
+  }
+  for(const k of d.keys){
+    const st=!k.enabled?'<span class="pill off">已禁用</span>':k.cooldown_remaining_secs>0?'<span class="pill warn">冷却 '+fmtTime(k.cooldown_remaining_secs)+'</span>':'<span class="pill ok">就绪</span>';
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${esc(k.label)}</td>
+      <td class="mono">${esc(k.masked_key)}</td>
+      <td>${st}</td>
+      <td class="mono">${k.success_count} / ${k.fail_count}</td>
+      <td><div class="errtxt" title="${esc(k.last_error||'')}">${esc(k.last_error||'-')}</div></td>
+      <td class="row">
+        <button onclick="testKey('${k.id}',this)">测试</button>
+        ${k.cooldown_remaining_secs>0?`<button onclick="uncooldown('${k.id}')">解冷</button>`:''}
+        <button onclick="toggleKey('${k.id}',${!k.enabled})">${k.enabled?'禁用':'启用'}</button>
+        <button class="dan" onclick="delKey('${k.id}')">删除</button>
+      </td>`;
+    tb.appendChild(tr);
+  }
+}
+
+function esc(s){return String(s).replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
+
+async function addKey(){
+  const key=$('newKey').value.trim(),label=$('newLabel').value.trim();
+  if(!key)return toast('请输入 API Key');
+  try{
+    const r=await api('/keys',{method:'POST',body:JSON.stringify({key,label:label||null})});
+    $('newKey').value='';$('newLabel').value='';
+    toast('已添加 '+r.added.length+' 个 Key');
+    refresh();
+  }catch(e){toast(e.message)}
+}
+
+async function delKey(id){
+  if(!confirm('确定删除该 Key 并写入 config.json？'))return;
+  try{await api('/keys/'+id,{method:'DELETE'});toast('已删除');refresh()}catch(e){toast(e.message)}
+}
+
+async function toggleKey(id,en){
+  try{await api('/keys/'+id+'/toggle',{method:'POST',body:JSON.stringify({enabled:en})});refresh()}catch(e){toast(e.message)}
+}
+
+async function uncooldown(id){
+  try{await api('/keys/'+id+'/uncooldown',{method:'POST'});toast('已解除冷却');refresh()}catch(e){toast(e.message)}
+}
+
+async function uncooldownAll(){
+  try{const r=await api('/keys/uncooldown-all',{method:'POST'});toast('已解除 '+r.cleared_count+' 个 Key 冷却');refresh()}catch(e){toast(e.message)}
+}
+
+async function testKey(id,btn){
+  btn.disabled=true;btn.textContent='测试中';
+  try{
+    const r=await api('/keys/'+id+'/test',{method:'POST'});
+    toast(r.ok?`连通正常 (${r.status}, ${r.latency_ms}ms)`:`失败 (${r.status}): ${r.error||''}`);
+    refresh();
+  }catch(e){toast(e.message)}
+  finally{btn.disabled=false;btn.textContent='测试'}
+}
+
+$('pwInput').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin()});
+if(pw){doLogin()}else{showLogin()}
+</script>
+</body>
+</html>

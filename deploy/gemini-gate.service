@@ -1,0 +1,22 @@
+[Unit]
+Description=Gemini Gate - Ultra-Low-Memory Multi-Key Gemini Reverse Proxy
+After=network-online.target
+Wants=network-online.target
+
+[Service]
+Type=simple
+User=gemini-gate
+Group=gemini-gate
+WorkingDirectory=/opt/gemini-gate
+ExecStart=/opt/gemini-gate/gemini-gate --config /opt/gemini-gate/config.json
+Restart=always
+RestartSec=3
+MemoryMax=32M
+LimitNOFILE=4096
+NoNewPrivileges=true
+PrivateTmp=true
+ProtectSystem=strict
+ReadWritePaths=/opt/gemini-gate
+
+[Install]
+WantedBy=multi-user.target
