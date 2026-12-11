@@ -34,12 +34,21 @@
   - Base URL：`http://<你的VPS_IP>:8000/v1`
   - API Key：填写 `config.json` 中的 `proxy_token`
 
-## systemd 部署（1GB GCP VPS）
+## systemd 一键部署（1GB GCP VPS，免编译）
 
-将静态编译好的 `gemini-gate`、`config.json` 和 `deploy/` 上传到 VPS 后执行：
+直接在 VPS 上从 GitHub Releases 下载编译好的静态单文件二进制（仅 2.7MB，无需安装 Rust 或 Docker）：
 
 ```bash
-chmod +x deploy/install-systemd.sh
+mkdir -p gemini-gate && cd gemini-gate
+curl -LO https://github.com/augustlies/gemini-gate/releases/latest/download/gemini-gate
+curl -LO https://github.com/augustlies/gemini-gate/releases/latest/download/config.example.json
+mkdir -p deploy
+curl -Lo deploy/gemini-gate.service https://github.com/augustlies/gemini-gate/releases/latest/download/gemini-gate.service
+curl -Lo deploy/install-systemd.sh https://github.com/augustlies/gemini-gate/releases/latest/download/install-systemd.sh
+chmod +x gemini-gate deploy/install-systemd.sh
+
+cp config.example.json config.json
+nano config.json   # 填入 proxy_token、admin_password 与你的 Gemini Keys
 sudo ./deploy/install-systemd.sh ./gemini-gate ./config.json
 ```
 
