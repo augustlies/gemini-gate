@@ -257,10 +257,12 @@ function showLogin(){
   $('pwInput').focus();
 }
 
-async function doLogin(){
-  apiBase=$('baseInput').value.trim().replace(/\/+$/,'');
-  pw=$('pwInput').value.trim();
-  if(!pw)return;
+async function doLogin(fromStorage=false){
+  if(!fromStorage){
+    apiBase=$('baseInput').value.trim().replace(/\/+$/,'');
+    pw=$('pwInput').value.trim();
+  }
+  if(!pw){showLogin();return;}
   try{
     localStorage.setItem('gg_base',apiBase);
     await refreshStatus();
@@ -270,7 +272,10 @@ async function doLogin(){
     $('hostTag').textContent=apiBase?('· '+apiBase):'';
     clearInterval(timer);
     timer=setInterval(()=>{if(currentTab==='overview'||currentTab==='keys')refreshStatus();},5000);
-  }catch(e){toast(e.message)}
+  }catch(e){
+    if(fromStorage)showLogin();
+    toast(e.message);
+  }
 }
 
 function logout(){sessionStorage.removeItem('gg_pw');pw='';showLogin()}
@@ -490,8 +495,8 @@ async function testKey(id,btn){
   finally{btn.disabled=false;btn.textContent='测试'}
 }
 
-$('pwInput').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin()});
-if(pw){doLogin()}else{showLogin()}
+$('pwInput').addEventListener('keydown',e=>{if(e.key==='Enter')doLogin(false)});
+if(pw){doLogin(true)}else{showLogin()}
 </script>
 </body>
 </html>
