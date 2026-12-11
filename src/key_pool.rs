@@ -5,10 +5,8 @@ use std::sync::atomic::{AtomicU64, AtomicUsize, Ordering};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
-/// Window within which consecutive generic 429s escalate backoff.
+/// Window within which consecutive generic 429s escalate backoff ordering.
 const CONSECUTIVE_429_WINDOW_SECS: u64 = 120;
-const SOFT_FALLBACK_MAX_REMAINING_SECS: u64 = 15;
-const DAILY_CONSECUTIVE_THRESHOLD: u32 = 8;
 
 #[derive(Debug, Clone, Copy)]
 pub struct CooldownPolicy {
@@ -301,14 +299,11 @@ impl KeyPool {
                     None => effective_rem,
                 });
 
-                // Soft-cooldown fallback (inspired by gemini-balance):
-                // If this key is only in a short non-daily RPM cooldown (<= 15s) and not hard-locked,
-                // keep the earliest-recovering key as fallback when all keys are cooling down.
-                if !entry.is_hard_locked
-                    && !model_daily
-                    && key_rem == 0
-                    && effective_rem <= SOFT_FALLBACK_MAX_REMAINING_SECS
-                {
+                // Soft-priority scheduling (aligned with gemini-balance):
+                // Cooldowns only deprioritize keys; unless a key is invalid (401/403) or
+                // explicitly hit Google's PerDay quota, we still allow trying the earliest-recovering
+                // key rather than locally blocking requests when Google's sliding window may have cleared.
+                if !entry.is_hard_locked && !model_daily {
                     let replace = best_soft_fallback
                         .as_ref()
                         .map(|(best_rem, _)| effective_rem < *best_rem)
@@ -334,12 +329,8 @@ impl KeyPool {
             });
         }
 
-        // Only allow soft fallback on initial selection (exclude_ids empty) so a single request
-        // never hammers the same cooling key after already trying keys in this request.
-        if exclude_ids.is_empty() {
-            if let Some((_, fallback_key)) = best_soft_fallback {
-                return Ok(fallback_key);
-            }
+        if let Some((_, fallback_key)) = best_soft_fallback {
+            return Ok(fallback_key);
         }
 
         if min_remaining.is_none() {
@@ -443,28 +434,24 @@ impl KeyPool {
                         entry.consecutive_429 = mc.consecutive_429;
                         entry.last_429_at = Some(now);
 
+                        // Never escalate generic RPM 429s to 1h daily lockout; only explicit PerDay does.
                         let (duration, is_daily) = match class {
                             RateLimitClass::DailyExhausted => (policy.cooldown_daily_secs, true),
                             RateLimitClass::RetryAfterSecs(s) => (s, false),
                             RateLimitClass::GenericRpm => {
-                                if mc.consecutive_429 >= DAILY_CONSECUTIVE_THRESHOLD {
-                                    (policy.cooldown_daily_secs, true)
-                                } else {
-                                    // Gentle stepped RPM backoff: 1st -> <=10s, 2nd -> <=25s, 3rd+ -> configured cooldown_429_secs.
-                                    let dur = match mc.consecutive_429 {
-                                        1 => policy.cooldown_429_secs.min(10),
-                                        2 => policy.cooldown_429_secs.min(25),
-                                        _ => policy.cooldown_429_secs,
-                                    };
-                                    (dur.max(2), false)
-                                }
+                                let dur = match mc.consecutive_429 {
+                                    1 => policy.cooldown_429_secs.min(10),
+                                    2 => policy.cooldown_429_secs.min(20),
+                                    _ => policy.cooldown_429_secs.min(30),
+                                };
+                                (dur.max(2), false)
                             }
                         };
 
                         mc.is_daily = is_daily;
                         mc.until = now.saturating_add(duration);
 
-                        // Also prune expired entries to keep HashMap tiny.
+                        // Prune expired entries to keep HashMap tiny.
                         entry.model_cooldowns.retain(|_, v| v.until > now);
                     }
                     Some(401 | 403) => {

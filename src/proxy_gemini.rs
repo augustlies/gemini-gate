@@ -155,28 +155,44 @@ pub async fn proxy_gemini_native(
     } else {
         None
     };
-    let max_attempts = state.pool.enabled_count().max(1);
-    let mut tried_ids: Vec<String> = Vec::with_capacity(max_attempts);
+    let enabled_total = state.pool.enabled_count();
+    let max_attempts = enabled_total.max(3);
+    let mut tried_ids: Vec<String> = Vec::with_capacity(enabled_total.max(1));
     let mut last_upstream_err: Option<(StatusCode, String)> = None;
 
-    for _ in 0..max_attempts {
+    for attempt in 0..max_attempts {
+        if enabled_total > 0 && tried_ids.len() >= enabled_total {
+            // Completed a full round across all keys; clear tried_ids and wait briefly before next round.
+            tried_ids.clear();
+            let backoff_ms = if attempt <= enabled_total { 500 } else { 1500 };
+            tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+        }
+
         let selected = match state.pool.pick_next_key_for_model(cooldown_model, &tried_ids) {
             Ok(k) => k,
             Err(ex) => {
                 if let Some((code, msg)) = last_upstream_err {
-                    if ex.min_retry_after_secs == 0 {
-                        return (
-                            code,
-                            Json(json!({
-                                "error": {
-                                    "code": code.as_u16(),
-                                    "message": msg
-                                }
-                            })),
-                        )
-                            .into_response();
-                    }
+                    return (
+                        code,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        msg,
+                    )
+                        .into_response();
                 }
+                state.stats.record(
+                    "local",
+                    &model_name,
+                    "",
+                    "local-guard",
+                    "",
+                    429,
+                    false,
+                    0,
+                    Some(&format!(
+                        "No usable keys (enabled={}, min_retry={}s)",
+                        ex.enabled_count, ex.min_retry_after_secs
+                    )),
+                );
                 return exhausted_response(ex);
             }
         };
@@ -214,7 +230,10 @@ pub async fn proxy_gemini_native(
                     latency_ms,
                     Some(&reason),
                 );
-                last_upstream_err = Some((StatusCode::BAD_GATEWAY, reason));
+                last_upstream_err = Some((
+                    StatusCode::BAD_GATEWAY,
+                    json!({ "error": { "code": 502, "message": reason } }).to_string(),
+                ));
                 continue;
             }
         };
@@ -332,8 +351,17 @@ pub async fn proxy_gemini_native(
         };
     }
 
-    // All attempts exhausted; compute latest pool status for accurate Retry-After.
-    match state.pool.pick_next_key(&tried_ids) {
+    // All attempts exhausted; return the real upstream error if we received one.
+    if let Some((code, msg)) = last_upstream_err {
+        return (
+            code,
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            msg,
+        )
+            .into_response();
+    }
+
+    match state.pool.pick_next_key_for_model(cooldown_model, &tried_ids) {
         Err(ex) => exhausted_response(ex),
         Ok(_) => (
             StatusCode::BAD_GATEWAY,

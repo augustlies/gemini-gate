@@ -646,20 +646,44 @@ pub async fn chat_completions(
         format!("{base}/v1beta/models/{clean_model}:generateContent")
     };
 
-    let max_attempts = state.pool.enabled_count().max(1);
-    let mut tried_ids = Vec::with_capacity(max_attempts);
+    let enabled_total = state.pool.enabled_count();
+    let max_attempts = enabled_total.max(3);
+    let mut tried_ids = Vec::with_capacity(enabled_total.max(1));
     let mut last_err: Option<(StatusCode, String)> = None;
 
     let cooldown_model = Some(clean_model.as_str());
-    for _ in 0..max_attempts {
+    for attempt in 0..max_attempts {
+        if enabled_total > 0 && tried_ids.len() >= enabled_total {
+            tried_ids.clear();
+            let backoff_ms = if attempt <= enabled_total { 500 } else { 1500 };
+            tokio::time::sleep(std::time::Duration::from_millis(backoff_ms)).await;
+        }
+
         let selected = match state.pool.pick_next_key_for_model(cooldown_model, &tried_ids) {
             Ok(k) => k,
             Err(ex) => {
                 if let Some((code, msg)) = last_err {
-                    if ex.min_retry_after_secs == 0 {
-                        return (code, Json(json!({ "error": { "message": msg } }))).into_response();
-                    }
+                    return (
+                        code,
+                        [(axum::http::header::CONTENT_TYPE, "application/json")],
+                        msg,
+                    )
+                        .into_response();
                 }
+                state.stats.record(
+                    "local",
+                    &clean_model,
+                    "",
+                    "local-guard",
+                    "",
+                    429,
+                    false,
+                    0,
+                    Some(&format!(
+                        "No usable keys (enabled={}, min_retry={}s)",
+                        ex.enabled_count, ex.min_retry_after_secs
+                    )),
+                );
                 return exhausted_response(ex);
             }
         };
@@ -871,7 +895,16 @@ pub async fn chat_completions(
         };
     }
 
-    match state.pool.pick_next_key(&tried_ids) {
+    if let Some((code, msg)) = last_err {
+        return (
+            code,
+            [(axum::http::header::CONTENT_TYPE, "application/json")],
+            msg,
+        )
+            .into_response();
+    }
+
+    match state.pool.pick_next_key_for_model(cooldown_model, &tried_ids) {
         Err(ex) => exhausted_response(ex),
         Ok(_) => (
             StatusCode::BAD_GATEWAY,
